@@ -1,0 +1,239 @@
+version: "3.9"
+
+# CinemaSeat - one container per service
+# Single Postgres instance, schema-per-service
+# Redis shared for cache / pub-sub / rate-limit
+# Nginx as api-gateway
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: cs-nginx
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - auth-service
+      - catalog-service
+      - seats-service
+      - bookings-service
+      - otp-service
+      - payments-service
+    logging: *default-logging
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: cs-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cinemaseat
+      POSTGRES_PASSWORD: cinemaseat
+      POSTGRES_DB: cinemaseat
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cinemaseat -d cinemaseat"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    container_name: cs-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *default-logging
+
+  gateway:
+    image: asifmahmoud414/mock-gateway:latest
+    container_name: cs-mock-gateway
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+    environment:
+      PORT: "9000"
+      SECRET: "cinemaseat-shared-secret"
+    logging: *default-logging
+
+  auth-service:
+    build: ./services/auth-service
+    container_name: cs-auth
+    restart: unless-stopped
+    environment:
+      PORT: 4001
+      DB_URL: postgres://cinemaseat:cinemaseat@postgres:5432/cinemaseat
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: dev-jwt-secret-change-me
+      JWT_TTL: "24h"
+      INTERNAL_TOKEN: dev-internal-token
+      LOG_LEVEL: info
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    logging: *default-logging
+
+  catalog-service:
+    build: ./services/catalog-service
+    container_name: cs-catalog
+    restart: unless-stopped
+    environment:
+      PORT: 4002
+      DB_URL: postgres://cinemaseat:cinemaseat@postgres:5432/cinemaseat
+      REDIS_URL: redis://redis:6379
+      INTERNAL_TOKEN: dev-internal-token
+      LOG_LEVEL: info
+      NODE_ENV: production
+      CACHE_TTL_SECONDS: "60"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    logging: *default-logging
+
+  seats-service:
+    build: ./services/seats-service
+    container_name: cs-seats
+    restart: unless-stopped
+    environment:
+      PORT: 4003
+      DB_URL: postgres://cinemaseat:cinemaseat@postgres:5432/cinemaseat
+      REDIS_URL: redis://redis:6379
+      INTERNAL_TOKEN: dev-internal-token
+      JWT_SECRET: dev-jwt-secret-change-me
+      LOG_LEVEL: info
+      NODE_ENV: production
+      HOLD_TTL_SECONDS: "120"
+      SWEEP_INTERVAL_SECONDS: "5"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    logging: *default-logging
+
+  otp-service:
+    build: ./services/otp-service
+    container_name: cs-otp
+    restart: unless-stopped
+    environment:
+      PORT: 4004
+      DB_URL: postgres://cinemaseat:cinemaseat@postgres:5432/cinemaseat
+      GATEWAY_URL: http://gateway:9000
+      GATEWAY_SECRET: cinemaseat-shared-secret
+      LOG_LEVEL: info
+      NODE_ENV: production
+      MAX_ATTEMPTS: "5"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
+  payments-service:
+    build: ./services/payments-service
+    container_name: cs-payments
+    restart: unless-stopped
+    environment:
+      PORT: 4005
+      DB_URL: postgres://cinemaseat:cinemaseat@postgres:5432/cinemaseat
+      GATEWAY_URL: http://gateway:9000
+      GATEWAY_SECRET: cinemaseat-shared-secret
+      BOOKINGS_INTERNAL_URL: http://bookings-service:4006
+      INTERNAL_TOKEN: dev-internal-token
+      LOG_LEVEL: info
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
+  bookings-service:
+    build: ./services/bookings-service
+    container_name: cs-bookings
+    restart: unless-stopped
+    environment:
+      PORT: 4006
+      DB_URL: postgres://cinemaseat:cinemaseat@postgres:5432/cinemaseat
+      REDIS_URL: redis://redis:6379
+      INTERNAL_TOKEN: dev-internal-token
+      JWT_SECRET: dev-jwt-secret-change-me
+      SEATS_URL: http://seats-service:4003
+      OTP_URL: http://otp-service:4004
+      PAYMENTS_URL: http://payments-service:4005
+      CATALOG_URL: http://catalog-service:4002
+      LOG_LEVEL: info
+      NODE_ENV: production
+      HOLD_TTL_SECONDS: "120"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    logging: *default-logging
+
+  notification-service:
+    build: ./services/notification-service
+    container_name: cs-notifications
+    restart: unless-stopped
+    environment:
+      REDIS_URL: redis://redis:6379
+      LOG_LEVEL: info
+      NODE_ENV: production
+    depends_on:
+      redis:
+        condition: service_healthy
+    logging: *default-logging
+
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    container_name: cs-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: cs-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    logging: *default-logging
+
+volumes:
+  postgres_data:
+  redis_data:
+  grafana_data:

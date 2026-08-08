@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: auth-service
+    static_configs: [{ targets: ['auth-service:4001'] }]
+  - job_name: catalog-service
+    static_configs: [{ targets: ['catalog-service:4002'] }]
+  - job_name: seats-service
+    static_configs: [{ targets: ['seats-service:4003'] }]
+  - job_name: otp-service
+    static_configs: [{ targets: ['otp-service:4004'] }]
+  - job_name: payments-service
+    static_configs: [{ targets: ['payments-service:4005'] }]
+  - job_name: bookings-service
+    static_configs: [{ targets: ['bookings-service:4006'] }]

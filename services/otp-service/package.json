@@ -1,0 +1,13 @@
+{
+  "name": "otp-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/index.js",
+    "migrate": "node src/migrate.js"
+  },
+  "dependencies": {
+    "@cinemaseat/shared": "file:../_shared"
+  }
+}

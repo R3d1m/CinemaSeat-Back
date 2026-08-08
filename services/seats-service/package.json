@@ -1,0 +1,15 @@
+{
+  "name": "seats-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/index.js",
+    "sweeper": "node src/sweeper.js",
+    "migrate": "node src/migrate.js",
+    "seed": "node src/seed.js"
+  },
+  "dependencies": {
+    "@cinemaseat/shared": "file:../_shared"
+  }
+}
